@@ -1,0 +1,119 @@
+{
+  "use_case": "social-clips",
+  "title": "Long-form to social clips: NASA news conferences",
+  "notes": "NASA-produced news conferences with several speakers and NASA's own captions. Clips must not suggest NASA or its astronauts endorse Editframe; see the notices.",
+  "items": [
+    {
+      "id": "nasa-crew-9-crew-news-conference",
+      "title": "Crew-9 Crew News Conference (July 26, 2024)",
+      "kind": "video",
+      "page_url": "https://images.nasa.gov/details/jsc2024m000139_Crew-9_Crew_News_Conference",
+      "download_url": "https://images-assets.nasa.gov/video/jsc2024m000139_Crew-9_Crew_News_Conference/jsc2024m000139_Crew-9_Crew_News_Conference~medium.mp4",
+      "licence": {
+        "id": "NASA-Media-Usage-Guidelines",
+        "url": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      "licence_evidence_url": "https://images-assets.nasa.gov/video/jsc2024m000139_Crew-9_Crew_News_Conference/metadata.json",
+      "attribution": "NASA (JSC)",
+      "notices": [
+        "NASA-produced media is generally not subject to copyright in the United States; acknowledge NASA as the source.",
+        "Do not state or imply NASA endorsement of Editframe or of any product, service or output; do not attribute model-generated captions, summaries or selections to NASA.",
+        "The NASA insignia, logotype and seal are not in the public domain: do not use them as branding, and do not show them alongside AI-generated imagery.",
+        "Identifiable people keep privacy and publicity rights; names and likenesses of current NASA astronauts and employees may not appear in advertisements or promotional material without NASA permission."
+      ],
+      "sha256": "1684648c4b582d7fa0078254f8af20b1f3f8a0ec615093f82bafc504e0c4d0ba",
+      "bytes": 478256011,
+      "duration_ms": 1651600,
+      "width": 1280,
+      "height": 720,
+      "labels": {
+        "speakers": "moderator, four crew members (Zena Cardman, Nick Hague, Stephanie Wilson, Aleksandr Gorbunov) and remote reporters",
+        "language": "en"
+      },
+      "notes": "27.5 minutes, 1280x720 medium rendition."
+    },
+    {
+      "id": "nasa-crew-9-crew-news-conference-captions",
+      "title": "Crew-9 Crew News Conference captions (SRT)",
+      "kind": "subtitles",
+      "page_url": "https://images.nasa.gov/details/jsc2024m000139_Crew-9_Crew_News_Conference",
+      "download_url": "https://images-assets.nasa.gov/video/jsc2024m000139_Crew-9_Crew_News_Conference/jsc2024m000139_Crew-9_Crew_News_Conference.srt",
+      "licence": {
+        "id": "NASA-Media-Usage-Guidelines",
+        "url": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      "licence_evidence_url": "https://images-assets.nasa.gov/video/jsc2024m000139_Crew-9_Crew_News_Conference/metadata.json",
+      "attribution": "NASA (JSC)",
+      "notices": [
+        "NASA-produced media is generally not subject to copyright in the United States; acknowledge NASA as the source.",
+        "Do not state or imply NASA endorsement of Editframe or of any product, service or output; do not attribute model-generated captions, summaries or selections to NASA.",
+        "The NASA insignia, logotype and seal are not in the public domain: do not use them as branding, and do not show them alongside AI-generated imagery.",
+        "Identifiable people keep privacy and publicity rights; names and likenesses of current NASA astronauts and employees may not appear in advertisements or promotional material without NASA permission."
+      ],
+      "sha256": "fd59a1f55c3853758d32d91aa127eab6119d1437a0b4a3c18d4bb1194e596f5b",
+      "bytes": 44971,
+      "duration_ms": null,
+      "width": null,
+      "height": null,
+      "labels": {
+        "role": "reference transcript for word captions and diarization"
+      }
+    },
+    {
+      "id": "nasa-loral-ohara-post-flight-news-conference",
+      "title": "Loral O'Hara Post-Flight Crew News Conference (April 15, 2024)",
+      "kind": "video",
+      "page_url": "https://images.nasa.gov/details/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415",
+      "download_url": "https://images-assets.nasa.gov/video/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415~medium.mp4",
+      "licence": {
+        "id": "NASA-Media-Usage-Guidelines",
+        "url": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      "licence_evidence_url": "https://images-assets.nasa.gov/video/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415/metadata.json",
+      "attribution": "NASA (JSC)",
+      "notices": [
+        "NASA-produced media is generally not subject to copyright in the United States; acknowledge NASA as the source.",
+        "Do not state or imply NASA endorsement of Editframe or of any product, service or output; do not attribute model-generated captions, summaries or selections to NASA.",
+        "The NASA insignia, logotype and seal are not in the public domain: do not use them as branding, and do not show them alongside AI-generated imagery.",
+        "Identifiable people keep privacy and publicity rights; names and likenesses of current NASA astronauts and employees may not appear in advertisements or promotional material without NASA permission."
+      ],
+      "sha256": "25b85a7b6305d0241c16d18c3f4abebf78bea51db64f7194ec5c4c670c70f315",
+      "bytes": 408215618,
+      "duration_ms": 1379115,
+      "width": 1280,
+      "height": 720,
+      "labels": {
+        "speakers": "moderator, astronaut Loral O'Hara and reporters",
+        "language": "en"
+      },
+      "notes": "23 minutes, 1280x720 medium rendition."
+    },
+    {
+      "id": "nasa-loral-ohara-post-flight-news-conference-captions",
+      "title": "Loral O'Hara Post-Flight Crew News Conference captions (SRT)",
+      "kind": "subtitles",
+      "page_url": "https://images.nasa.gov/details/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415",
+      "download_url": "https://images-assets.nasa.gov/video/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415.srt",
+      "licence": {
+        "id": "NASA-Media-Usage-Guidelines",
+        "url": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      "licence_evidence_url": "https://images-assets.nasa.gov/video/iss070m261061444_Loral_O%E2%80%99Hara_Post-Flight_Crew_News_Conference_240415/metadata.json",
+      "attribution": "NASA (JSC)",
+      "notices": [
+        "NASA-produced media is generally not subject to copyright in the United States; acknowledge NASA as the source.",
+        "Do not state or imply NASA endorsement of Editframe or of any product, service or output; do not attribute model-generated captions, summaries or selections to NASA.",
+        "The NASA insignia, logotype and seal are not in the public domain: do not use them as branding, and do not show them alongside AI-generated imagery.",
+        "Identifiable people keep privacy and publicity rights; names and likenesses of current NASA astronauts and employees may not appear in advertisements or promotional material without NASA permission."
+      ],
+      "sha256": "998932e04464ba41e1c539efce399833ec71541ba4c9c92849e7a1e25abec8f0",
+      "bytes": 45056,
+      "duration_ms": null,
+      "width": null,
+      "height": null,
+      "labels": {
+        "role": "reference transcript for word captions and diarization"
+      }
+    }
+  ]
+}

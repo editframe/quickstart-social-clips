@@ -1,0 +1,830 @@
+<script>
+  // Writes one vertical clip from RENDER_DATA: the item is a clip the moments
+  // step chose, with its shots and word corrections in source time and its
+  // edit, and the transcript holds the words spoken during the clip.
+  (function () {
+    var data = window.RENDER_DATA || {};
+    var clip = data.item || {};
+    var source = data.source || {};
+    var W = 1080;
+    var H = 1920;
+    // A cropped shot fills the frame below a band that holds the title, so
+    // the title never covers a speaker's head.
+    var BAND = 340;
+    var AREA = H - BAND;
+    var srcW = source.width || 1280;
+    var srcH = source.height || 720;
+    var escape = function (text) {
+      return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    };
+    var clamp = function (value, low, high) {
+      return Math.min(high, Math.max(low, value));
+    };
+    var spoken = function (text) {
+      return String(text == null ? "" : text).toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+    };
+
+    var steps = data.steps || {};
+    var annotationsOf = function (namespace, kind) {
+      var output = steps[namespace] || {};
+      return (Array.isArray(output.annotations) ? output.annotations : []).filter(function (annotation) {
+        return annotation.kind === kind;
+      });
+    };
+    var cuts = annotationsOf("scenes", "scene.cut")
+      .map(function (cut) {
+        return Math.round(cut.start_ms);
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+    var spokenWords = annotationsOf("transcript", "speech.word")
+      .filter(function (word) {
+        return String(word.text || "").trim();
+      })
+      .sort(function (a, b) {
+        return a.start_ms - b.start_ms;
+      });
+    // Speech the aligner heard between words that the transcript leaves out:
+    // fillers, stutters, false starts and the odd missed word, roughly spelt.
+    var unheard = annotationsOf("transcript", "speech.untranscribed").sort(function (a, b) {
+      return a.start_ms - b.start_ms;
+    });
+    var sounds = spokenWords.concat(unheard);
+    var soundBefore = function (time) {
+      return sounds.reduce(function (edge, sound) {
+        return sound.end_ms <= time ? Math.max(edge, sound.end_ms) : edge;
+      }, -Infinity);
+    };
+    var soundAfter = function (time) {
+      return sounds.reduce(function (edge, sound) {
+        return sound.start_ms >= time ? Math.min(edge, sound.start_ms) : edge;
+      }, Infinity);
+    };
+
+    // The moments step places a clip on its first word and ends it in the
+    // pause after its last. Aligned word times start within about 40 ms of
+    // the speech, so the clip opens up to 40 ms early, within the pause
+    // before the word; the render step's context_ms shows the sounds beside
+    // the clip. A camera angle shown for under a second over at
+    // most two words is skipped, opening on the first word after the cut
+    // that ends it. The clip
+    // ends no earlier than its last word and holds at most 600 ms after it,
+    // within the pause before the next sound when that sound is in the data.
+    var start = Math.max(0, Math.round(clip.start_ms || 0));
+    var end = Math.max(start + 1000, Math.round(clip.end_ms || start + 30000));
+    var middle = function (word) {
+      return (word.start_ms + word.end_ms) / 2;
+    };
+
+    // The moments step marks its cuts in an edit: the clip's words as the
+    // transcript writes them, with what to cut in square brackets and a sound
+    // the transcript has no word for bracketed where it is heard. The edit is
+    // matched to the clip's words by spelling, so a word it leaves out, adds
+    // or rewords cuts nothing, and bracketed words at either end move the
+    // clip's start or end onto the words it keeps.
+    var spanWords = spokenWords.filter(function (word) {
+      return middle(word) >= start && middle(word) < end;
+    });
+    var tokens = [];
+    var depth = 0;
+    String(clip.edit || "")
+      .replace(/[[\]]/g, " $& ")
+      .split(/\s+/)
+      .forEach(function (token) {
+        if (token === "[") depth++;
+        else if (token === "]") depth = Math.max(0, depth - 1);
+        else if (spoken(token)) tokens.push({ sound: spoken(token), cut: depth > 0, word: -1 });
+      });
+    var distance = function (a, b) {
+      var row = [];
+      for (var j = 0; j <= b.length; j++) row.push(j);
+      for (var i = 1; i <= a.length; i++) {
+        var diagonal = row[0];
+        row[0] = i;
+        for (j = 1; j <= b.length; j++) {
+          var above = row[j];
+          row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+          diagonal = above;
+        }
+      }
+      return row[b.length];
+    };
+    // A word the edit both brackets and keeps, as in "three [ti- three]
+    // times", matches the kept one.
+    var likeness = function (token, word) {
+      var sound = spoken(word.text);
+      var longer = Math.max(token.sound.length, sound.length);
+      var alike = token.sound === sound ? 4 : Math.min(token.sound.length, sound.length) >= 3 && distance(token.sound, sound) * 3 <= longer ? 2 : 0;
+      return alike && alike - (token.cut ? 1 : 0);
+    };
+    var score = tokens.map(function () {
+      return [];
+    });
+    var scored = function (t, w) {
+      return t < 0 || w < 0 ? 0 : score[t][w];
+    };
+    tokens.forEach(function (token, t) {
+      spanWords.forEach(function (word, w) {
+        var match = likeness(token, word);
+        score[t][w] = Math.max(scored(t - 1, w), scored(t, w - 1), match ? scored(t - 1, w - 1) + match : 0);
+      });
+    });
+    for (var t = tokens.length - 1, w = spanWords.length - 1; t >= 0 && w >= 0; ) {
+      var match = likeness(tokens[t], spanWords[w]);
+      if (match && score[t][w] === scored(t - 1, w - 1) + match) tokens[t--].word = w--;
+      else if (score[t][w] === scored(t - 1, w)) t--;
+      else w--;
+    }
+    var cutWord = spanWords.map(function () {
+      return false;
+    });
+    var heardAfter = cutWord.slice();
+    var matched = -1;
+    var unheardBetween = function (before, after) {
+      return unheard.some(function (span) {
+        return before && after && middle(span) > before.end_ms && middle(span) < after.start_ms;
+      });
+    };
+    // A bracketed repeat of the word before it, as in "with [with]", marks
+    // the stutter on whichever side of that word the aligner heard one.
+    tokens.forEach(function (token) {
+      if (token.word >= 0) {
+        cutWord[token.word] = token.cut;
+        matched = token.word;
+      } else if (token.cut && matched >= 0) {
+        var word = spanWords[matched];
+        var before = token.sound === spoken(word.text) && !unheardBetween(word, spanWords[matched + 1]) && unheardBetween(spanWords[matched - 1], word);
+        heardAfter[before ? matched - 1 : matched] = true;
+      }
+    });
+    var keptWords = spanWords.filter(function (word, index) {
+      return !cutWord[index];
+    });
+    if (!keptWords.length) {
+      keptWords = spanWords;
+      cutWord.fill(false);
+      heardAfter.fill(false);
+    }
+    if (keptWords.length) {
+      if (cutWord[0]) start = keptWords[0].start_ms;
+      if (cutWord[spanWords.length - 1]) end = keptWords[keptWords.length - 1].end_ms;
+    }
+    var chosenEnd = end;
+    var firstIndex = spokenWords.findIndex(function (word) {
+      return middle(word) >= start;
+    });
+    var lastIndex = -1;
+    spokenWords.forEach(function (word, index) {
+      if (middle(word) >= start && middle(word) < end) lastIndex = index;
+    });
+    var openingCut = cuts.find(function (cut) {
+      return cut > start && cut - start < 1000;
+    });
+    var straddled = spokenWords.some(function (word) {
+      return word.start_ms < openingCut && word.end_ms > openingCut + 40;
+    });
+    var beforeCut = spokenWords.filter(function (word) {
+      return middle(word) >= start && word.start_ms < openingCut;
+    }).length;
+    var skipped = openingCut != null && !straddled && beforeCut <= 2;
+    if (skipped) {
+      start = openingCut;
+      firstIndex = spokenWords.findIndex(function (word) {
+        return middle(word) >= start;
+      });
+    }
+    if (firstIndex >= 0 && spokenWords[firstIndex].start_ms < end) {
+      var first = spokenWords[firstIndex];
+      var lead = Math.min(40, Math.max(0, first.start_ms - soundBefore(first.start_ms)) / 2);
+      var opened = Math.max(skipped ? start : 0, Math.round(first.start_ms - lead));
+      var crossed = cuts.filter(function (cut) {
+        return cut > opened && cut <= first.start_ms;
+      });
+      start = crossed.length ? crossed[crossed.length - 1] : opened;
+    }
+    if (lastIndex >= 0) {
+      var last = spokenWords[lastIndex];
+      var pause = soundAfter(last.end_ms) - last.end_ms;
+      var room = isFinite(pause) ? Math.max(pause - 150, pause / 2) : chosenEnd - last.end_ms;
+      end = Math.round(last.end_ms + clamp(room, 0, 600));
+    }
+    end = Math.max(start + 1000, end);
+    var duration = end - start;
+
+    // Shots cover the clip back to back; gaps and overlaps are closed so the
+    // sequence of source ranges plays the clip's audio without a jump.
+    var shots = (Array.isArray(clip.shots) ? clip.shots : [])
+      .map(function (shot) {
+        return {
+          start: clamp(Math.round(shot.start_ms), start, end),
+          end: clamp(Math.round(shot.end_ms), start, end),
+          x: clamp(Number(shot.focus_x == null ? 0.5 : shot.focus_x), 0, 1),
+          y: clamp(Number(shot.focus_y == null ? 0.45 : shot.focus_y), 0, 1),
+          zoom: clamp(Number(shot.zoom || 1), 1, 2.5),
+          layout: shot.layout === "fit" ? "fit" : "crop",
+        };
+      })
+      .filter(function (shot) {
+        return shot.end > shot.start;
+      })
+      .sort(function (a, b) {
+        return a.start - b.start;
+      });
+    if (shots.length === 0) shots = [{ start: start, end: end, x: 0.5, y: 0.45, zoom: 1, layout: "crop" }];
+    shots[0].start = start;
+    for (var i = 1; i < shots.length; i++) shots[i].start = shots[i - 1].end;
+    shots[shots.length - 1].end = end;
+
+    // The moments step places shot changes by eye; the detected camera cuts
+    // move a change within a second onto the cut, and split a shot that spans
+    // a cut so each camera angle is framed on its own.
+    cuts = cuts.filter(function (cut) {
+      return cut > start && cut < end;
+    });
+    for (var b = 1; b < shots.length; b++) {
+      var nearest = null;
+      cuts.forEach(function (cut) {
+        if (Math.abs(cut - shots[b].start) <= 1000 && (nearest === null || Math.abs(cut - shots[b].start) < Math.abs(nearest - shots[b].start))) nearest = cut;
+      });
+      if (nearest !== null && nearest > shots[b - 1].start && nearest < shots[b].end) shots[b].start = shots[b - 1].end = nearest;
+    }
+    // The moments step's framing describes the longest part of a split shot;
+    // the other parts show another camera angle.
+    shots = shots.reduce(function (split, shot) {
+      var parts = [];
+      var from = shot.start;
+      cuts.forEach(function (cut) {
+        if (cut > from && cut < shot.end) {
+          parts.push(Object.assign({}, shot, { start: from, end: cut, other: true }));
+          from = cut;
+        }
+      });
+      parts.push(Object.assign({}, shot, { start: from, other: true }));
+      parts.reduce(function (longest, part) {
+        return part.end - part.start > longest.end - longest.start ? part : longest;
+      }).other = false;
+      return split.concat(parts);
+    }, []);
+
+    // A cropped shot centres the face detected during it that is nearest the
+    // moments step's estimate of the speaker, when one is near. Another
+    // camera angle's part centres its only face or shows the whole frame; a
+    // shot under 1.5 s, too brief for the moments step or the once-a-second
+    // face samples to place the speaker in, shows the whole frame.
+    var faces = annotationsOf("faces", "pii.face");
+    // A face's place during a span is the middle of the range its centre
+    // covers there, from its samples within the span and its position
+    // between samples at either end, so a frame on it leaves the most room
+    // at the speaker's furthest lean.
+    var facesDuring = function (start, end) {
+      var seenFaces = [];
+      faces.forEach(function (face) {
+        var boxes = Array.isArray(face.keyframes) ? face.keyframes : [];
+        var xs = [];
+        var ys = [];
+        boxes.forEach(function (box, index) {
+          if (box.t_ms >= start && box.t_ms < end) {
+            xs.push(box.x + box.w / 2);
+            ys.push(box.y + box.h / 2);
+          }
+          var next = boxes[index + 1];
+          if (!next || next.t_ms - box.t_ms > 1500) return;
+          [start, end].forEach(function (time) {
+            if (box.t_ms >= time || next.t_ms < time) return;
+            var share = (time - box.t_ms) / (next.t_ms - box.t_ms);
+            xs.push(box.x + box.w / 2 + (next.x + next.w / 2 - box.x - box.w / 2) * share);
+            ys.push(box.y + box.h / 2 + (next.y + next.h / 2 - box.y - box.h / 2) * share);
+          });
+        });
+        if (!xs.length) return;
+        seenFaces.push({
+          x: (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2,
+          y: (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2,
+        });
+      });
+      return seenFaces;
+    };
+    var nearestFace = function (seenFaces, x, y, limit) {
+      var best = null;
+      seenFaces.forEach(function (face) {
+        var distance = Math.abs(face.x - x) + Math.abs(face.y - y) / 2;
+        if (distance <= limit && (!best || distance < best.distance)) best = { x: face.x, y: face.y, distance: distance };
+      });
+      return best;
+    };
+    shots.forEach(function (shot) {
+      if (shot.layout !== "crop") return;
+      var seenFaces = facesDuring(shot.start, shot.end);
+      if (shot.end - shot.start < 1500) {
+        shot.layout = "fit";
+        return;
+      }
+      if (shot.other) {
+        if (seenFaces.length === 1) {
+          shot.x = seenFaces[0].x;
+          shot.y = seenFaces[0].y;
+        } else shot.layout = "fit";
+        return;
+      }
+      var best = nearestFace(seenFaces, shot.x, shot.y, 0.3);
+      if (best) {
+        shot.x = best.x;
+        shot.y = best.y;
+      }
+    });
+
+    // A shot too short to read joins the one before it, keeping the clip's
+    // source time continuous.
+    shots = shots.reduce(function (kept, shot) {
+      if (kept.length && shot.end - shot.start < 300) kept[kept.length - 1].end = shot.end;
+      else kept.push(shot);
+      return kept;
+    }, []);
+    if (shots.length > 1 && shots[0].end - shots[0].start < 300) shots[1].start = shots.shift().start;
+
+    // Cuts take out what the edit brackets and the fillers, stutters and
+    // silences the template finds on its own. Bracketed words are cut from up
+    // to 100 ms before them, keeping up to 60 ms and at most half of the pause
+    // before, to the end of the last of them or 120 ms before the next sound,
+    // whichever is later, since a word's start_ms is its first letter's frame
+    // and a consonant can sound 80 ms before it; that end runs 30 ms past the
+    // last letter, so a next word within 30 ms resumes 30 ms before it.
+    // Untranscribed speech that a cut reaches is cut whole, with the pause
+    // around it down to 120 ms on either side, but ending at least 15 ms
+    // before the next sound's onset. Untranscribed speech is cut without being
+    // bracketed when it is spelt as a filler, or as a hum the aligner spells
+    // as a short syllable such as "am" or "i'm", or when it repeats the word
+    // beside it, as a stutter does; a lone "a" counts only from 120 ms, longer
+    // than the article, and not after the word "a", where recognition wrote a
+    // filler "uh" as the article and left the spoken article untranscribed.
+    // A bracketed sound where the aligner heard nothing cuts the pause it is
+    // in, ending 40 ms before the next word's onset. A silence over 800 ms
+    // keeps 150 ms after the sound before it and 100 ms before the next.
+    // Speech between two cuts plays however short it is, widened into the
+    // silence beside it towards 250 ms. A cut that would leave under 250 ms of
+    // speech beside the clip's ends is dropped, and one that leaves under
+    // 250 ms without speech before it at the clip's start takes that too, so
+    // the clip opens where it ends.
+    var inClip = spokenWords.filter(function (word) {
+      return middle(word) >= start && middle(word) < end;
+    });
+    var covered = function (from, to) {
+      return inClip.some(function (word) {
+        return middle(word) >= from && middle(word) < to;
+      });
+    };
+    var unheardInClip = unheard.filter(function (span) {
+      return middle(span) >= start && middle(span) < end;
+    });
+    var wordBefore = function (span) {
+      return spokenWords.filter(function (word) {
+        return word.end_ms <= span.start_ms;
+      }).pop();
+    };
+    // A single untranscribed word that repeats the word before it is the
+    // fluent take, as the spoken article is after a filler "uh" that
+    // recognition wrote as "a"; that word is cut instead and its caption
+    // moves onto the span.
+    var retaken = unheardInClip.filter(function (span) {
+      var before = wordBefore(span);
+      return before && middle(before) >= start && /^\S+$/.test(String(span.text).trim()) && spoken(span.text) === spoken(before.text);
+    });
+    var filler = function (span) {
+      var sound = spoken(span.text);
+      var parts = String(span.text).split(/\s+/).map(spoken).filter(Boolean);
+      var before = wordBefore(span);
+      var after = spokenWords.find(function (word) {
+        return word.start_ms >= span.end_ms;
+      });
+      var tail = parts[parts.length - 1] || "";
+      if (retaken.indexOf(span) >= 0) return false;
+      if (after && (parts.indexOf(spoken(after.text)) >= 0 || (tail.length >= 2 && spoken(after.text).indexOf(tail) === 0))) return true;
+      if (parts.length > 1 && before && parts.indexOf(spoken(before.text)) >= 0) return true;
+      if (sound !== "a") return /^(ah+|uh+|um+|er+|eh|hm+|mm+|m|am|em|im|om|un|ub|i|i'm|like)$/.test(sound) ||
+        /^((a|ah|uh|um) )?you (know|now)$/.test(parts.join(" "));
+      return span.end_ms - span.start_ms >= 120;
+    };
+    var absorb = function (trim, asked) {
+      unheardInClip.forEach(function (span) {
+        var reached = asked[0] < span.end_ms && asked[1] > span.start_ms;
+        if (!reached && !(middle(span) >= trim.from && middle(span) < trim.to)) return;
+        var before = Math.max(start, soundBefore(span.start_ms));
+        var after = Math.min(end, soundAfter(span.end_ms));
+        trim.from = Math.min(trim.from, span.start_ms - Math.max(0, span.start_ms - before - 120));
+        trim.to = Math.max(trim.to, Math.max(span.start_ms, after - Math.min(120, Math.max(15, after - span.end_ms))));
+      });
+      return { from: Math.round(trim.from), to: Math.round(trim.to) };
+    };
+    var cutSpan = function (span) {
+      return absorb({ from: span.start_ms, to: span.start_ms }, [span.start_ms, span.end_ms]);
+    };
+    var runs = [];
+    spanWords.forEach(function (word, index) {
+      if (!cutWord[index] || middle(word) < start || middle(word) >= end) return;
+      var run = runs[runs.length - 1];
+      if (run && run.last === index - 1) run.last = index;
+      else runs.push({ first: index, last: index });
+    });
+    var cutWords = function (first, last) {
+      var before = Math.max(start, soundBefore(first));
+      var after = Math.min(end, soundAfter(last));
+      var from = Math.min(Math.max(first - 100, before + Math.min(60, Math.max(0, first - before) / 2)), first);
+      var to = Math.max(after - 120, Math.min(last, after - 30));
+      return absorb({ from: from, to: to }, [first, after]);
+    };
+    var trims = runs.map(function (run) {
+      return cutWords(spanWords[run.first].start_ms, spanWords[run.last].end_ms);
+    });
+    retaken.forEach(function (span) {
+      var before = wordBefore(span);
+      trims.push(cutWords(before.start_ms, before.end_ms));
+    });
+    heardAfter.forEach(function (heard, index) {
+      var word = spanWords[index];
+      var next = spanWords[index + 1];
+      if (!heard || !next || middle(word) < start || middle(next) >= end) return;
+      var spans = unheardInClip.filter(function (span) {
+        return middle(span) > word.end_ms && middle(span) < next.start_ms;
+      });
+      if (spans.length) spans.forEach(function (span) {
+        trims.push(cutSpan(span));
+      });
+      else trims.push({ from: word.end_ms, to: next.start_ms - Math.min(40, Math.max(0, next.start_ms - word.end_ms) / 2) });
+    });
+    unheardInClip.filter(filler).forEach(function (span) {
+      trims.push(cutSpan(span));
+    });
+    // A "you know" that punctuation sets off is a filler whatever the edit
+    // keeps.
+    inClip.forEach(function (word, index) {
+      var next = inClip[index + 1];
+      if (next && spoken(word.text) === "you" && /^know[,.]$/i.test(String(next.text).trim())) trims.push(cutWords(word.start_ms, next.end_ms));
+    });
+    // A cut filler that runs straight into a sentence-opening conjunction
+    // leaves its vowel on that word wherever the cut falls, so the word goes
+    // with it.
+    unheardInClip.forEach(function (span) {
+      var next = inClip.find(function (word) {
+        return word.start_ms >= span.start_ms;
+      });
+      var cut = trims.some(function (trim) {
+        return trim.from <= middle(span) && trim.to >= middle(span);
+      });
+      if (cut && next && next !== inClip[inClip.length - 1] && next.start_ms - span.end_ms <= 20 && /^(And|So|But|Well)\b/.test(next.text)) {
+        trims.push(cutWords(next.start_ms, next.end_ms));
+      }
+    });
+    var reach = -Infinity;
+    inClip.concat(unheardInClip).sort(function (a, b) {
+      return a.start_ms - b.start_ms;
+    }).forEach(function (sound) {
+      if (isFinite(reach) && sound.start_ms - reach > 800) trims.push({ from: reach + 150, to: sound.start_ms - 100 });
+      reach = Math.max(reach, sound.end_ms);
+    });
+    trims = trims
+      .filter(function (trim) {
+        return trim.to - trim.from >= 150;
+      })
+      .sort(function (a, b) {
+        return a.from - b.from;
+      })
+      .reduce(function (kept, trim) {
+        var previous = kept[kept.length - 1];
+        if (previous && !covered(previous.to, trim.from)) previous.to = Math.max(previous.to, trim.to);
+        else if (previous) {
+          var island = inClip.filter(function (word) {
+            return middle(word) >= previous.to && middle(word) < trim.from;
+          });
+          var short = 250 - (trim.from - previous.to);
+          if (short > 0) {
+            var back = Math.min(short, Math.max(0, previous.to - Math.max(previous.from, soundBefore(island[0].start_ms))));
+            previous.to -= back;
+            trim.from += Math.min(short - back, Math.max(0, Math.min(trim.to, soundAfter(island[island.length - 1].end_ms)) - trim.from));
+          }
+          kept.push(trim);
+        } else if (trim.from - start >= 250 || !covered(start, trim.from)) kept.push(trim);
+        return kept;
+      }, []);
+    // An article drawn out past 150 ms is heard as the filler "uh", so a cut
+    // ending in the pause before a kept untranscribed "a" reaches into it, up
+    // to its middle, leaving at least its last 150 ms.
+    unheardInClip.forEach(function (span) {
+      if (spoken(span.text) !== "a" || span.end_ms - span.start_ms <= 150) return;
+      trims.forEach(function (trim) {
+        if (trim.to <= span.start_ms && trim.to >= soundBefore(span.start_ms)) trim.to = Math.round(Math.max(trim.to, Math.min(middle(span), span.end_ms - 150)));
+      });
+    });
+    if (trims.length && end - trims[trims.length - 1].to < 250 && covered(trims[trims.length - 1].to, end)) trims.pop();
+    if (trims.length && trims[0].from - start < 250 && !covered(start, trims[0].from)) trims[0].from = start;
+    var keptRanges = [];
+    var keptFrom = start;
+    trims.forEach(function (trim) {
+      if (trim.from > keptFrom) keptRanges.push([keptFrom, trim.from]);
+      keptFrom = Math.max(keptFrom, trim.to);
+    });
+    if (end > keptFrom) keptRanges.push([keptFrom, end]);
+    var played = function (time) {
+      var removed = 0;
+      trims.forEach(function (trim) {
+        removed += clamp(time, trim.from, trim.to) - trim.from;
+      });
+      return time - removed;
+    };
+
+    // Each kept range plays the parts of the shots it spans; after a cut
+    // inside one camera shot, its parts alternate an 18% punch-in so the
+    // jump reads as an edit, starting on whichever framing leaves more of the
+    // shot wide. A part under 250 ms joins the part of the same range beside
+    // it, and one under 1.5 s keeps the framing before it, so the zoom never
+    // flashes in and straight back out.
+    shots = shots.reduce(function (parts, shot, index) {
+      keptRanges.forEach(function (range) {
+        var from = Math.max(shot.start, range[0]);
+        var to = Math.min(shot.end, range[1]);
+        if (to - from < 1) return;
+        parts.push(Object.assign({}, shot, { start: from, end: to, range: range, shot: index }));
+      });
+      return parts;
+    }, []);
+    shots = shots.reduce(function (kept, part, index, parts) {
+      var previous = kept[kept.length - 1];
+      var next = parts[index + 1];
+      if (part.end - part.start < 250 && previous && previous.range === part.range) previous.end = part.end;
+      else if (part.end - part.start < 250 && next && next.range === part.range) next.start = part.start;
+      else kept.push(part);
+      return kept;
+    }, []);
+    var alternate = function (parts, opening) {
+      parts.forEach(function (part, index) {
+        var previous = parts[index - 1];
+        part.punch = !previous ? opening : part.end - part.start < 1500 ? previous.punch : !previous.punch;
+      });
+      return parts.reduce(function (punchedFor, part) {
+        return punchedFor + (part.punch ? part.end - part.start : 0);
+      }, 0);
+    };
+    shots.forEach(function (part, index) {
+      if (index > 0 && shots[index - 1].shot === part.shot) return;
+      var parts = shots.filter(function (other) {
+        return other.shot === part.shot;
+      });
+      if (part.layout !== "crop") {
+        parts.forEach(function (other) {
+          other.punch = false;
+        });
+        return;
+      }
+      var wideFirst = alternate(parts, false);
+      if (alternate(parts, true) >= wideFirst) alternate(parts, false);
+    });
+    // A speaker drifts across a long shot, so each cropped part centres the
+    // speaker's face where it is during the part; the jump cut before the
+    // part hides the reframing. A part under 1.5 s, or one with no face
+    // sample near the speaker, keeps the framing of the shot's part before it.
+    shots.forEach(function (part, index) {
+      if (part.layout !== "crop") return;
+      var previous = shots[index - 1];
+      var same = previous && previous.shot === part.shot;
+      var best = nearestFace(facesDuring(part.start, part.end), part.x, part.y, 0.2);
+      if (best && !(same && part.end - part.start < 1500)) {
+        part.x = best.x;
+        part.y = best.y;
+      } else if (same) {
+        part.x = previous.x;
+        part.y = previous.y;
+      }
+    });
+    // Sound fades over 25 ms where the clip starts and ends and either side of
+    // a trim, so a cut inside continuous speech does not click; parts joined
+    // at a camera cut play their sound unbroken.
+    shots.forEach(function (part, index) {
+      part.fadeIn = index === 0 || shots[index - 1].range !== part.range ? 0.025 : 0;
+      part.fadeOut = index === shots.length - 1 || shots[index + 1].range !== part.range ? 0.025 : 0;
+    });
+    duration = played(end) - start;
+
+    var media = function (shot, muted, style) {
+      return (
+        '<ef-video file-id="' + escape(source.file_id) + '" sourcein="' + shot.start + 'ms" sourceout="' + shot.end + 'ms"' +
+        (muted ? " mute" : ' data-fade-in="' + shot.fadeIn + '" data-fade-out="' + shot.fadeOut + '" data-length="' + (shot.end - shot.start) / 1000 + '"') +
+        ' style="' + style + '"></ef-video>'
+      );
+    };
+    // Gives every audible part a gain envelope that rises over its first
+    // data-fade-in and falls over its last data-fade-out seconds; export
+    // evaluates volumeAtTime per sample. Elements that upgrade later reset the
+    // field, so it is set again once each element is defined.
+    var fadeMedia = function () {
+      var apply = function () {
+        var media = document.querySelectorAll("ef-video[data-length]");
+        for (var n = 0; n < media.length; n++) {
+          var fadeIn = Number(media[n].getAttribute("data-fade-in"));
+          var fadeOut = Number(media[n].getAttribute("data-fade-out"));
+          var length = Number(media[n].getAttribute("data-length"));
+          media[n].volumeAtTime = (function (fadeIn, fadeOut, length) {
+            return function (t) {
+              return Math.max(0, Math.min(1, fadeIn > 0 ? t / fadeIn : 1, fadeOut > 0 ? (length - t) / fadeOut : 1));
+            };
+          })(fadeIn, fadeOut, length);
+        }
+      };
+      apply();
+      if (window.customElements) customElements.whenDefined("ef-video").then(apply);
+    };
+    var shotHtml = shots.map(function (shot) {
+      var inner;
+      if (shot.layout === "fit") {
+        var fitH = Math.round((W * srcH) / srcW);
+        var coverScale = H / srcH;
+        var coverW = Math.round(srcW * coverScale);
+        inner =
+          media(shot, true,
+            "position:absolute;top:0;left:" + Math.round((W - coverW) / 2) + "px;width:" + coverW + "px;height:" + H +
+            "px;filter:blur(36px) brightness(0.55);transform:scale(1.08)") +
+          media(shot, false,
+            "position:absolute;left:0;top:" + Math.round((H - fitH) / 2 - 40) + "px;width:" + W + "px;height:" + fitH +
+            "px;border-radius:28px;box-shadow:0 24px 80px rgba(0,0,0,0.6)");
+      } else {
+        var scale = (AREA / srcH) * shot.zoom * (shot.punch ? 1.18 : 1);
+        var vw = srcW * scale;
+        var vh = srcH * scale;
+        var left = clamp(W / 2 - shot.x * vw, W - vw, 0);
+        var top = clamp(AREA / 2 - shot.y * vh, AREA - vh, 0);
+        inner = '<div class="area">' + media(shot, false,
+          "position:absolute;left:" + Math.round(left) + "px;top:" + Math.round(top) + "px;width:" + Math.round(vw) +
+          "px;height:" + Math.round(vh) + "px") + "</div>";
+      }
+      return '<ef-timegroup mode="contain" class="shot">' + inner + "</ef-timegroup>";
+    });
+
+    // Captions are the transcript's words spoken in the clip, in chunks of up
+    // to 5 words that break at punctuation and pauses; a full chunk gives its
+    // last word to a phrase-ending word after it rather than leave that word
+    // alone. A chunk starting in the clip's last 500 ms is too late to read.
+    var words = annotationsOf("transcript", "speech.word")
+      .filter(function (word) {
+        var middle = (word.start_ms + word.end_ms) / 2;
+        return String(word.text || "").trim() && middle >= start && middle < end;
+      })
+      .map(function (word) {
+        var take = retaken.find(function (span) {
+          return wordBefore(span) === word;
+        }) || word;
+        return { text: String(word.text).trim(), at: word.start_ms, start: clamp(Math.round(take.start_ms), start, end), end: clamp(Math.round(take.end_ms), start, end), retaken: take !== word };
+      })
+      .sort(function (a, b) {
+        return a.start - b.start;
+      });
+    // A correction replaces the word it names that starts nearest its
+    // start_ms, within a second, keeping the word's punctuation; several
+    // words said in its place share its time, and the pauses around it where
+    // recognition dropped them, by their length. A word it adds that the
+    // caption just before already shows, such as the article a retaken span
+    // captions, is left out, and one that puts a lowercase word the clip
+    // keeps in place of a capitalised one continues the sentence before it.
+    // A correction of a retaken word, whose caption now shows the retake,
+    // changes nothing.
+    (Array.isArray(clip.corrections) ? clip.corrections : []).forEach(function (fix) {
+      var said = String(fix.said == null ? "" : fix.said).trim().replace(/[.,!?;:]+$/, "").split(/\s+/).filter(Boolean);
+      var target = -1;
+      words.forEach(function (word, index) {
+        var off = Math.abs(word.at - fix.start_ms);
+        if (spoken(word.text) === spoken(fix.heard) && off <= 1000 && (target < 0 || off < Math.abs(words[target].at - fix.start_ms))) target = index;
+      });
+      if (target < 0 || !said.length || words[target].retaken) return;
+      var shown = words[target - 1];
+      if (said.length > 1 && shown && spoken(shown.text) === spoken(said[0]) && words[target].start - shown.end < 300) said.shift();
+      var word = words[target];
+      var kept = !trims.some(function (trim) {
+        return (word.start + word.end) / 2 >= trim.from && (word.start + word.end) / 2 < trim.to;
+      });
+      if (shown && kept && /^\p{Ll}/u.test(said[0]) && /^\p{Lu}/u.test(word.text)) shown.text = shown.text.replace(/[.!?]+$/, "");
+      var previous = said.length > 1 ? words[target - 1] : null;
+      var next = said.length > 1 ? words[target + 1] : null;
+      var first = previous ? Math.min(word.start, previous.end) : word.start;
+      var last = next ? Math.max(word.end, next.start) : word.end;
+      var letters = said.join("").length;
+      var at = first;
+      var parts = said.map(function (text, index) {
+        var until = index === said.length - 1 ? last : Math.round(at + ((last - first) * text.length) / letters);
+        var part = { text: text, at: NaN, start: at, end: until };
+        at = until;
+        return part;
+      });
+      parts[parts.length - 1].text += (word.text.match(/[.,!?;:]+$/) || [""])[0];
+      words.splice.apply(words, [target, 1].concat(parts));
+    });
+    // From here on, times are those of the trimmed clip.
+    words = words
+      .filter(function (word) {
+        var at = (word.start + word.end) / 2;
+        return !trims.some(function (trim) {
+          return at >= trim.from && at < trim.to;
+        });
+      })
+      .map(function (word) {
+        return Object.assign(word, { start: played(word.start), end: played(word.end) });
+      });
+    end = played(end);
+    var chunks = [];
+    var open = null;
+    // A chunk holds at most 5 words and 28 letters and spaces, two lines at
+    // the caption size, and a word that leads into the next, such as "a" or
+    // "of", moves with it into the next chunk.
+    var leads = /^(a|an|the|of|to|in|on|at|for|with|from|into|and|or|but|all|my|your|our|their|his|her|its|this|that|these|those|some|every|no)$/;
+    var length = function (chunk) {
+      return chunk.words.map(function (word) {
+        return word.text;
+      }).join(" ").length;
+    };
+    words.forEach(function (word, index) {
+      var full = open && (open.words.length >= 5 || length(open) + 1 + word.text.length > 28);
+      if (!open || full || word.start - words[index - 1].end > 600) {
+        var tail = full ? open.words[open.words.length - 1].text : "";
+        var carried = full && open.words.length > 1 && (/[.,!?;:]$/.test(word.text) || leads.test(spoken(tail))) ? [open.words.pop()] : [];
+        open = { words: carried };
+        chunks.push(open);
+      }
+      open.words.push(word);
+      if (/[.!?]$/.test(word.text) || (/[,;:]$/.test(word.text) && open.words.length >= 2)) open = null;
+    });
+    // A word left alone by a pause, such as "But", opens the next phrase
+    // unless it ends a sentence or the pause runs over two seconds; a merged
+    // chunk over 5 words splits in half.
+    for (var c = 0; c + 1 < chunks.length; c++) {
+      var lone = chunks[c].words;
+      var following = chunks[c + 1].words;
+      if (lone.length !== 1 || /[.!?]$/.test(lone[0].text) || following[0].start - lone[0].end > 2000) continue;
+      var merged = lone.concat(following);
+      var half = merged.length > 5 ? Math.ceil(merged.length / 2) : merged.length;
+      chunks.splice(c, 2, { words: merged.slice(0, half) });
+      if (half < merged.length) chunks.splice(c + 1, 0, { words: merged.slice(half) });
+    }
+    chunks = chunks
+      .map(function (chunk) {
+        return { start: chunk.words[0].start, end: chunk.words[chunk.words.length - 1].end, words: chunk.words };
+      })
+      .filter(function (chunk) {
+        return chunk.start < end - 500;
+      });
+    // Each chunk shows from its first word to the next chunk; spoken words
+    // turn to the accent colour and stay lit.
+    // Parallel timegroups keep every child on screen, holding it outside its
+    // window, so the chunks play in a sequence with empty groups for silence.
+    var spacer = function (length) {
+      return '<ef-timegroup mode="fixed" duration="' + length + 'ms"></ef-timegroup>';
+    };
+    var captionHtml = [];
+    var cursor = start;
+    chunks.forEach(function (chunk, index) {
+      var from = Math.max(cursor, chunk.start);
+      var next = chunks[index + 1];
+      var until = Math.min(next ? next.start : end, chunk.end + 700);
+      if (until - from < 1) return;
+      if (from > cursor) captionHtml.push(spacer(from - cursor));
+      var line = chunk.words.map(function (word) {
+        var delay = Math.max(0, word.start - from);
+        return '<span class="w" style="animation:lit ' + Math.max(80, word.end - word.start) + "ms linear " + delay +
+          'ms 1 normal forwards">' + escape(word.text) + "</span>";
+      }).join(" ");
+      captionHtml.push('<ef-timegroup mode="fixed" class="cap" duration="' + (until - from) + 'ms">' +
+        '<div class="cap-line" style="animation:pop 180ms ease-out 0ms 1 normal both">' + line + "</div></ef-timegroup>");
+      cursor = until;
+    });
+
+    var title = escape(clip.title || "");
+    var credit = escape(clip.credit || "Footage: NASA");
+    document.write(
+      "<style>" +
+        ".root{position:relative;display:block;width:" + W + "px;height:" + H + "px;overflow:hidden;background:#07080c;font-family:'Noto Sans','DejaVu Sans',Arial,sans-serif}" +
+        ".layer{position:absolute;inset:0;width:" + W + "px;height:" + H + "px}" +
+        ".shot{position:absolute;inset:0;width:" + W + "px;height:" + H + "px;overflow:hidden}" +
+        ".shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0.55) 0%,rgba(0,0,0,0) 22%,rgba(0,0,0,0) 58%,rgba(0,0,0,0.6) 100%)}" +
+        ".area{position:absolute;left:0;top:" + BAND + "px;width:" + W + "px;height:" + AREA + "px;overflow:hidden}" +
+        ".band{position:absolute;left:0;top:0;width:" + W + "px;height:" + BAND + "px;padding:0 64px;box-sizing:border-box;display:flex;align-items:center}" +
+        ".title{width:100%;padding:26px 34px;box-sizing:border-box;border-radius:26px;background:rgba(10,12,20,0.78);color:#fff;font-size:56px;line-height:1.18;font-weight:800;letter-spacing:-0.5px;box-shadow:0 18px 50px rgba(0,0,0,0.45);}" +
+        ".title b{color:#ffd34d}" +
+        ".cap{position:absolute;left:0;right:0;top:1270px;width:" + W + "px}" +
+        ".cap-line{margin:0 70px;text-align:center;color:#fff;font-size:78px;line-height:1.16;font-weight:900;text-transform:uppercase;letter-spacing:-0.5px;-webkit-text-stroke:3px rgba(0,0,0,0.85);paint-order:stroke fill;text-shadow:0 6px 18px rgba(0,0,0,0.7)}" +
+        ".w{display:inline-block}" +
+        ".credit{position:absolute;left:64px;bottom:96px;color:rgba(255,255,255,0.78);font-size:30px;font-weight:600;letter-spacing:0.5px}" +
+        ".bar{position:absolute;left:0;bottom:0;height:12px;width:" + W + "px;background:#ffd34d;transform-origin:0 50%;animation:grow " + duration + "ms linear 0ms 1 normal both}" +
+        "@keyframes lit{0%{color:#ffd34d}100%{color:#ffd34d}}" +
+        "@keyframes pop{0%{transform:scale(0.92);opacity:0.4}100%{transform:scale(1);opacity:1}}" +
+        "@keyframes grow{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}" +
+      "</style>" +
+      '<ef-timegroup mode="fixed" duration="' + duration + 'ms" class="root">' +
+        '<ef-timegroup mode="sequence" class="layer">' + shotHtml.join("") + "</ef-timegroup>" +
+        '<div class="shade"></div>' +
+        '<ef-timegroup mode="sequence" class="layer">' + captionHtml.join("") + "</ef-timegroup>" +
+        (title ? '<div class="band"><div class="title">' + title + "</div></div>" : "") +
+        '<div class="credit">' + credit + "</div>" +
+        '<div class="bar"></div>' +
+      "</ef-timegroup>" +
+      "<script>(" + fadeMedia.toString() + ")();<\/script>"
+    );
+  })();
+</script>

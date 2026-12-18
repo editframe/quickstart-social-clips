@@ -1,0 +1,6 @@
+{
+  "name": "example-social-clips",
+  "items": ["nasa-loral-ohara-post-flight-news-conference"],
+  "review": "approve",
+  "max_in_flight": 2
+}

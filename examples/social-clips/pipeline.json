@@ -1,0 +1,91 @@
+{
+  "steps": {
+    "probe": { "type": "probe" },
+    "transcript": { "type": "transcribe", "needs": ["probe"] },
+    "frames": { "type": "sample_frames", "needs": ["probe"] },
+    "scenes": { "type": "detect_scenes", "needs": ["probe"] },
+    "faces": { "type": "detect_pii", "needs": ["frames"], "with": { "speech": [], "faces": "all" } },
+    "moments": {
+      "type": "llm",
+      "needs": ["transcript", "scenes"],
+      "with": {
+        "provider": "google",
+        "model": "gemini-4-hydrogen",
+        "attach_video": true,
+        "max_input_tokens": 1000000,
+        "include": ["transcript", "scenes"],
+        "instructions": "You are a senior social video editor cutting a long news conference into vertical clips for short-form platforms. Watch and listen to the whole video and read its transcript (speech.word annotations carry each word's start_ms and end_ms, and speech.untranscribed annotations mark speech heard between words that the transcript leaves out, such as fillers, stutters and false starts, with a rough spelling as text) and its camera cuts (scene.cut annotations at each cut's start_ms).\n\nChoose the 4 strongest moments. A strong moment is self-contained (a viewer with no context understands it), opens with a hook in its first 3 seconds (start on the line that carries the idea, not on the speaker repeating the question or hedging, such as \"there's not really any one thing\"), has one clear idea or story, ends on a complete sentence that lands the idea rather than a trailing hedge such as \"but nothing really big\", and is 25 to 55 seconds long. Prefer vivid personal stories, surprising facts, humour and emotion over procedure, introductions, thanks and logistics. Skip the moderator's housekeeping and questions unless the question is needed to understand the answer. Skip moments where another voice talks over the speaker, such as a phone line or an off-microphone question. Moments must not overlap.\n\nFor each moment:\n- start_ms and end_ms: word times follow the speech in the audio, so a pause shows as a gap between one word's end_ms and the next word's start_ms. Start at the start_ms of the first word of a sentence that follows a pause (a gap of at least 300 ms after the previous word's end_ms) or a change of speaker, after any false start or filler, including speech.untranscribed ones, so the clip opens on that word. Open on the first sentence with substance, not on an acknowledgement such as \"Great question\" or on hedging. Listen to the opening: recognition can write a filler such as \"um\" as a word, so make sure the first word you hear starts a sentence. Then check the first few words of each clip you chose: when the speaker begins a phrase and abandons it to restart, as in \"I definitely, the best part was\", move start_ms to the first word of the restarted phrase. When a scene.cut falls less than 1000 ms after that start_ms, start at the cut instead if no word starts before it, so the clip does not open on a flash of the previous camera angle. End on a sentence followed by a pause, where the speaker's voice falls to close the thought, not partway through a list, 700 ms after its last word's end_ms, or 150 ms before the next word's start_ms if that is sooner. Never cut mid-word or mid-sentence.\n- name: a short lowercase slug such as clip-1-first-flight.\n- title: a hook of at most 60 characters that makes someone stop scrolling, in sentence case, true to what is said and to the speaker's own tone (never stronger than the speaker's words: a mild annoyance is not a crisis), claiming only what the speaker says happened, so something they imagined, heard about or watched on a screen never becomes something they saw or did, promising only what the clip delivers (a title that opens with How or Why needs a clip that explains how or why), without quotation marks or hashtags. Do not attribute it to NASA.\n- speaker: who speaks, as described on screen or in the conference (role if the name is not shown).\n- why: one sentence on why this moment works.\n- shots: the framing for a 9:16 crop of the 16:9 video, back to back from start_ms to end_ms. Start a new shot at each scene.cut and whenever the active speaker changes. For each shot give layout \"crop\" when one person fills the view or one person speaks; then focus_x and focus_y are the horizontal and vertical centre of the active speaker's face as fractions of the frame width and height (0 to 1), which the crop moves onto the nearest detected face, and zoom 1 shows the full frame height (use 1 to 1.4; 1.2 for a wide table shot). Use layout \"fit\" for a wide shot with several people where nobody can be cropped well, and for graphics or slides. Shots shorter than 1500 ms are not allowed unless the camera cuts.\n- corrections: the clip's captions are the transcript's words from start_ms to end_ms. List the words recognition got wrong there, judged by what you hear and by names shown on screen: heard is one transcript word exactly as written, start_ms is that word's start_ms, and said is what was spoken in place of that word: the right word, or several words where recognition merged or dropped them there (such as \"at it\" heard as \"added\"); never repeat words the transcript already has beside it. List each wrong occurrence; a correction changes only the word at its start_ms. Leave it empty when the transcript is right.\n- edit: the clip as an editor marks up its transcript: every speech.word from start_ms to end_ms, in order and spelt exactly as the transcript writes it (corrections fixes recognition errors), with each span a short-form editor would cut wrapped in square brackets, as clipping tools remove filler words. Listen to the clip word by word as you write it. Bracket false starts and restarted phrases (\"[I definitely,] the best part was\"), self-corrections (the words the speaker takes back, so \"on [Saturday, or] Friday night\" plays \"on Friday night\"), stutters, repeated words and cut-off starts of words (\"[I] I think\", \"take a [t-] corner\"), fillers such as um, uh and filler \"like\" or \"you know\", and hedging that delays the point. Where you hear a filler, stutter or false start that the transcript has no word for, such as a speech.untranscribed span, write what you hear in brackets between the words it falls between, as in \"one day, [uh] a friend\". Recognition sometimes writes a filler \"uh\" as the word \"a\": bracket that word when you hear \"uh\". Keep at least a second of speech between two cuts, since jump cuts closer together read as a twitch: when the words between two cuts belong to the same false start or hedge, bracket them together, as in \"And for me, [like it was, um, I don't know, like] trying to pack\", and otherwise leave the smaller filler in. Never bracket a word the sentence needs, and bracket every word of an abandoned phrase, including one it leaves dangling, such as an \"either\" with no \"or\": the words outside brackets, read on their own, must be fluent, complete sentences in the speaker's own words, meaning and tone. Never add, reorder or reword words outside brackets. The template shortens long pauses on its own.",
+        "output": {
+          "mode": "json",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "clips": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "title": { "type": "string" },
+                    "speaker": { "type": "string" },
+                    "why": { "type": "string" },
+                    "start_ms": { "type": "integer", "minimum": 0 },
+                    "end_ms": { "type": "integer", "minimum": 0 },
+                    "shots": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 40,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "start_ms": { "type": "integer", "minimum": 0 },
+                          "end_ms": { "type": "integer", "minimum": 0 },
+                          "layout": { "type": "string", "enum": ["crop", "fit"] },
+                          "focus_x": { "type": "number", "minimum": 0, "maximum": 1 },
+                          "focus_y": { "type": "number", "minimum": 0, "maximum": 1 },
+                          "zoom": { "type": "number", "minimum": 1, "maximum": 2.5 }
+                        },
+                        "required": ["start_ms", "end_ms", "layout", "focus_x", "focus_y", "zoom"]
+                      }
+                    },
+                    "corrections": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "heard": { "type": "string" },
+                          "start_ms": { "type": "integer", "minimum": 0 },
+                          "said": { "type": "string" }
+                        },
+                        "required": ["heard", "start_ms", "said"]
+                      }
+                    },
+                    "edit": { "type": "string" }
+                  },
+                  "required": ["name", "title", "speaker", "why", "start_ms", "end_ms", "shots", "corrections", "edit"]
+                }
+              }
+            },
+            "required": ["clips"]
+          }
+        }
+      }
+    },
+    "clips": {
+      "type": "render",
+      "needs": ["moments", "faces"],
+      "with": {
+        "template_id": "template:social-clip",
+        "for_each": "moments.metadata.clips",
+        "include": ["transcript", "scenes", "faces"],
+        "width": 1080,
+        "height": 1920,
+        "context_ms": 1000
+      }
+    },
+    "publish": { "type": "publish", "needs": ["clips"] }
+  }
+}
